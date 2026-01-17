@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Detector de Rostros</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: Arial, sans-serif;
+        }
+
+        body {
+            margin: 0;
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: white;
+            padding: 20px;
+        }
+
+        h1, h2 {
+            text-align: center;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: auto;
+        }
+
+        .panels {
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        .panel {
+            background: rgba(255,255,255,0.1);
+            padding: 20px;
+            border-radius: 12px;
+            width: 100%;
+            max-width: 550px;
+            box-shadow: 0 8px 25px rgba(0,0,0,0.25);
+        }
+
+        canvas {
+            width: 100%;
+            border-radius: 10px;
+            background: black;
+        }
+
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin-top: 15px;
+            flex-wrap: wrap;
+        }
+
+        button {
+            flex: 1;
+            padding: 12px;
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+            cursor: pointer;
+            color: white;
+        }
+
+        #startBtn { background: #22c55e; }
+        #stopBtn { background: #ef4444; }
+        #captureBtn { background: #3b82f6; }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .counter {
+            font-size: 3rem;
+            text-align: center;
+            color: #22c55e;
+        }
+
+        .status {
+            margin-top: 10px;
+            text-align: center;
+            padding: 10px;
+            background: rgba(255,255,255,0.1);
+            border-radius: 8px;
+        }
+
+        .upload {
+            border: 2px dashed rgba(255,255,255,0.4);
+            padding: 20px;
+            text-align: center;
+            border-radius: 10px;
+        }
+
+        input[type="file"] {
+            display: none;
+        }
+
+        label {
+            cursor: pointer;
+            display: block;
+            padding: 10px;
+            background: rgba(255,255,255,0.15);
+            border-radius: 8px;
+        }
+
+        @media (max-width: 768px) {
+            .panels {
+                flex-direction: column;
+            }
+        }
+    </style>
+</head>
+
+<body>
+<div class="container">
+
+    <h1>👁️ Detector de Rostros</h1>
+    <p style="text-align:center">Django + OpenCV (Servicios)</p>
+
+    <div class="panels">
+
+        <!-- PANEL CÁMARA -->
+        <div class="panel">
+            <h2>📷 Cámara en Tiempo Real</h2>
+
+            <canvas id="cameraCanvas"></canvas>
+
+            <div class="controls">
+                <button id="startBtn">▶ Activar</button>
+                <button id="stopBtn" disabled>⏹ Detener</button>
+                <button id="captureBtn" disabled>📸 Capturar</button>
+            </div>
+
+            <div class="counter" id="faceCount">0</div>
+            <div class="status" id="cameraStatus">
+                Cámara desactivada
+            </div>
+        </div>
+
+        <!-- PANEL SUBIR IMAGEN -->
+        <div class="panel">
+            <h2>📁 Subir Imagen</h2>
+
+            <div class="upload">
+                <input type="file" id="fileInput" accept="image/*">
+                <label for="fileInput">Seleccionar imagen</label>
+            </div>
+
+            <div class="counter" id="uploadCount">0</div>
+            <div class="status" id="uploadStatus">
+                Esperando imagen
+            </div>
+
+            <canvas id="resultCanvas"></canvas>
+        </div>
+
+    </div>
+</div>
+
+<script>
+    const cameraCanvas = document.getElementById('cameraCanvas');
+    const ctx = cameraCanvas.getContext('2d');
+    const resultCanvas = document.getElementById('resultCanvas');
+    const resultCtx = resultCanvas.getContext('2d');
+
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const captureBtn = document.getElementById('captureBtn');
+
+    const faceCount = document.getElementById('faceCount');
+    const uploadCount = document.getElementById('uploadCount');
+    const cameraStatus = document.getElementById('cameraStatus');
+    const uploadStatus = document.getElementById('uploadStatus');
+    const fileInput = document.getElementById('fileInput');
+
+    let stream = null;
+    let video = null;
+    let interval = null;
+
+    startBtn.onclick = async () => {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        video = document.createElement('video');
+        video.srcObject = stream;
+        await video.play();
+
+        cameraCanvas.width = video.videoWidth;
+        cameraCanvas.height = video.videoHeight;
+
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        captureBtn.disabled = false;
+        cameraStatus.textContent = 'Detectando...';
+
+        interval = setInterval(detectFaces, 500);
+    };
+
+    stopBtn.onclick = () => {
+        clearInterval(interval);
+        stream.getTracks().forEach(t => t.stop());
+        ctx.clearRect(0,0,cameraCanvas.width,cameraCanvas.height);
+
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+        captureBtn.disabled = true;
+        faceCount.textContent = '0';
+        cameraStatus.textContent = 'Cámara desactivada';
+    };
+
+    async function detectFaces() {
+        ctx.drawImage(video, 0, 0);
+        const img = cameraCanvas.toDataURL('image/jpeg');
+
+        const res = await fetch('/api/detectar/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image: img })
+        });
+
+        const data = await res.json();
+        faceCount.textContent = data.cantidad;
+
+        ctx.drawImage(video, 0, 0);
+        data.rostros.forEach((f, i) => {
+            ctx.strokeStyle = '#22c55e';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(f.x, f.y, f.w, f.h);
+        });
+    }
+
+    fileInput.onchange = async () => {
+        const formData = new FormData();
+        formData.append('image', fileInput.files[0]);
+
+        uploadStatus.textContent = 'Procesando...';
+
+        const res = await fetch('/api/upload/', {
+            method: 'POST',
+            body: formData
+        });
+
+        const data = await res.json();
+        uploadCount.textContent = data.cantidad;
+        uploadStatus.textContent = data.cantidad + ' rostro(s) detectado(s)';
+
+        const img = new Image();
+        img.onload = () => {
+            resultCanvas.width = img.width;
+            resultCanvas.height = img.height;
+            resultCtx.drawImage(img, 0, 0);
+            data.rostros.forEach(f => {
+                resultCtx.strokeStyle = '#3b82f6';
+                resultCtx.lineWidth = 3;
+                resultCtx.strokeRect(f.x, f.y, f.w, f.h);
+            });
+        };
+
+        img.src = URL.createObjectURL(fileInput.files[0]);
+    };
+</script>
+</body>
+</html>
